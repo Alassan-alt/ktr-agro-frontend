@@ -10,11 +10,13 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@hookform/resolvers": "^7.0.12",
     "@ktr/app-core": "*",
     "@ktr/shared": "*",
     "@tanstack/react-query": "^5.108.0",
     "react": "19.3.0",
     "react-dom": "19.3.0",
+    "react-hook-form": "^7.93.0",
     "react-router": "^7.18.7"
   },
   "devDependencies": {
