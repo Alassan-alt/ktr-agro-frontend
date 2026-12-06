@@ -1,5 +1,3 @@
-'use client';
-
 import type { ReactNode } from 'react';
 import { AppProvider, createBrowserStorage } from '@ktr/app-core';
 import { appConfig } from '@/lib/config';

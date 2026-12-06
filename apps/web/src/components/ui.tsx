@@ -1,6 +1,4 @@
-'use client';
-
-import Link from 'next/link';
+import { Link } from 'react-router';
 import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode, SelectHTMLAttributes } from 'react';
 import {
   ApiError,
@@ -57,7 +55,7 @@ export function ButtonLink({
 }) {
   return (
     <Link
-      href={href}
+      to={href}
       className={`inline-flex min-h-11 items-center justify-center rounded-lg px-4 py-2 text-sm font-semibold transition ${btn[variant]}`}
     >
       {children}
@@ -259,7 +257,7 @@ export function ProductCard({ product }: { product: Product }) {
       : (product.promoPrice ?? product.price);
   return (
     <Link
-      href={`/produits/${product.id}`}
+      to={`/produits/${product.id}`}
       className="group block rounded-xl bg-white p-3 shadow-sm ring-1 ring-black/5 transition hover:shadow-md"
     >
       <ProductThumb slug={product.categorySlug} />

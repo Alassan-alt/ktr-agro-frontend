@@ -1,6 +1,4 @@
-'use client';
-
-import Link from 'next/link';
+import { Link } from 'react-router';
 import { useState } from 'react';
 import { useAuth, useCart } from '@ktr/app-core';
 import { appConfig } from '@/lib/config';
@@ -29,12 +27,12 @@ export function Header() {
   return (
     <header className="sticky top-0 z-30 border-b border-black/5 bg-white/95 backdrop-blur">
       <div className="mx-auto flex max-w-6xl items-center gap-4 px-4 py-3">
-        <Link href="/" className="text-xl font-extrabold tracking-tight text-brand-700">
+        <Link to="/" className="text-xl font-extrabold tracking-tight text-brand-700">
           KTR <span className="text-amber-600">AGRO</span>
         </Link>
         <nav aria-label="Navigation principale" className="hidden flex-1 gap-5 text-sm font-medium md:flex">
           {NAV.map((n) => (
-            <Link key={n.href} href={n.href} className="hover:text-brand-700">
+            <Link key={n.href} to={n.href} className="hover:text-brand-700">
               {n.label}
             </Link>
           ))}
@@ -42,7 +40,7 @@ export function Header() {
         <div className="ml-auto flex items-center gap-3 text-sm md:ml-0">
           {status === 'authenticated' && user ? (
             <>
-              <Link href="/compte" className="hidden font-medium hover:text-brand-700 sm:inline">
+              <Link to="/compte" className="hidden font-medium hover:text-brand-700 sm:inline">
                 {user.name.split(' ')[0]}
               </Link>
               <button onClick={() => void logout()} className="text-neutral-600 hover:text-brand-700">
@@ -50,12 +48,12 @@ export function Header() {
               </button>
             </>
           ) : (
-            <Link href="/connexion" className="font-medium hover:text-brand-700">
+            <Link to="/connexion" className="font-medium hover:text-brand-700">
               Connexion
             </Link>
           )}
           <Link
-            href="/panier"
+            to="/panier"
             className="relative rounded-lg bg-brand-600 px-3 py-2 font-semibold text-white hover:bg-brand-700"
           >
             Panier
@@ -78,12 +76,7 @@ export function Header() {
       {open && (
         <nav className="border-t px-4 py-2 md:hidden" aria-label="Menu mobile">
           {NAV.map((n) => (
-            <Link
-              key={n.href}
-              href={n.href}
-              onClick={() => setOpen(false)}
-              className="block py-2 font-medium"
-            >
+            <Link key={n.href} to={n.href} onClick={() => setOpen(false)} className="block py-2 font-medium">
               {n.label}
             </Link>
           ))}
@@ -114,17 +107,17 @@ export function Footer() {
           <p className="font-semibold text-white">Informations</p>
           <ul className="mt-2 space-y-1">
             <li>
-              <Link href="/a-propos" className="hover:underline">
+              <Link to="/a-propos" className="hover:underline">
                 À propos
               </Link>
             </li>
             <li>
-              <Link href="/faq" className="hover:underline">
+              <Link to="/faq" className="hover:underline">
                 FAQ
               </Link>
             </li>
             <li>
-              <Link href="/contact" className="hover:underline">
+              <Link to="/contact" className="hover:underline">
                 Contact
               </Link>
             </li>
@@ -135,7 +128,7 @@ export function Footer() {
           <ul className="mt-2 space-y-1">
             {LEGAL.map(([slug, label]) => (
               <li key={slug}>
-                <Link href={`/legal/${slug}`} className="hover:underline">
+                <Link to={`/legal/${slug}`} className="hover:underline">
                   {label}
                 </Link>
               </li>
