@@ -13,6 +13,8 @@
   "scripts": {
     "dev:web": "npm run dev -w @ktr/web",
     "dev:admin": "npm run dev -w @ktr/admin",
+    "preview:web": "npm run preview -w @ktr/web",
+    "preview:admin": "npm run preview -w @ktr/admin",
     "dev:mobile": "npm run start -w @ktr/mobile",
     "mock:server": "npm run start -w @ktr/mocks",
     "typecheck": "npm run typecheck --workspaces --if-present",
