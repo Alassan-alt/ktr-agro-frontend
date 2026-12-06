@@ -1,0 +1,1850 @@
+openapi: 3.1.0
+info:
+  title: KTR AGRO — API v1 (brouillon de contrat côté frontend)
+  version: 0.1.0-draft
+  description: |
+    Brouillon de contrat déduit du cahier des charges KTR AGRO V2.0 (§16.4 et §20), écrit par le frontend
+    pour être discuté avec le développeur backend (FastAPI). **Rien ici n'est figé** : la source de vérité
+    sera l'OpenAPI généré par FastAPI (`/openapi.json`). Les points marqués `x-a-valider` attendent un arbitrage.
+
+    Règles transversales :
+    - Base : `/api/v1`. JSON uniquement. UTF-8. Dates ISO 8601 (UTC). Montants en **XOF, entiers** (pas de centimes).
+    - Enveloppe uniforme `{ code, message, data, pagination?, errors? }` pour les succès ET les erreurs.
+    - Authentification : `Authorization: Bearer <accessToken>`. Rafraîchissement via `POST /auth/refresh`.
+    - **Idempotence** : `POST /orders` et `POST /payments/initiate` exigent l'en-tête `Idempotency-Key` (UUID).
+      Même clé + même corps ⇒ même réponse, aucune duplication. Même clé + corps différent ⇒ `409 CONFLICT`.
+    - **Le serveur est l'autorité** pour prix, promotions, stock, validité des kits, frais de livraison, totaux, statuts
+      et droits d'accès. Le front n'envoie jamais de prix : seulement des identifiants et des quantités
+      (`expectedTotal` n'est qu'un contrôle de cohérence ⇒ `409 PRICE_CHANGED`).
+    - Les webhooks de paiement (`/payments/webhooks/{provider}`) ne sont **jamais** appelés par un navigateur ou une app mobile.
+    - Pagination : `?page=1&pageSize=12` (pageSize max 100) ⇒ `pagination: {page,pageSize,total,totalPages}`.
+    - Les droits `/admin/*` sont vérifiés **côté serveur** à chaque requête (le masquage de menus côté front n'est pas une sécurité).
+servers:
+  - url: http://localhost:8000/api/v1
+    description: 'FastAPI en local'
+  - url: http://localhost:4010/api/v1
+    description: 'Serveur de mock du monorepo (npm run mock:server)'
+tags:
+  - { name: auth, description: Authentification }
+  - { name: me, description: Compte du client connecté }
+  - { name: catalog, description: Catalogue public, kits }
+  - { name: cart, description: Panier serveur (client connecté) }
+  - { name: orders, description: Commandes et suivi }
+  - { name: payments, description: Paiements Mobile Money }
+  - { name: tickets, description: Réclamations }
+  - { name: admin, description: Back-office (rôles du personnel) }
+security:
+  - bearerAuth: []
+
+paths:
+  /auth/register:
+    post:
+      tags: [auth]
+      summary: 'Créer un compte client'
+      security: []
+      description: 'Mot de passe ou OTP seul ? Téléphone et/ou e-mail ? — `x-a-valider` (voir docs/points-a-valider.md).'
+      requestBody:
+        {
+          required: true,
+          content: { application/json: { schema: { $ref: '#/components/schemas/RegisterRequest' } } },
+        }
+      responses:
+        '201': { $ref: '#/components/responses/AuthResult' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /auth/login:
+    post:
+      tags: [auth]
+      summary: 'Connexion par identifiant (téléphone ou e-mail) et mot de passe'
+      security: []
+      requestBody:
+        {
+          required: true,
+          content: { application/json: { schema: { $ref: '#/components/schemas/LoginRequest' } } },
+        }
+      responses:
+        '200': { $ref: '#/components/responses/AuthResult' }
+        '401': { $ref: '#/components/responses/Error' }
+  /auth/otp/request:
+    post:
+      tags: [auth]
+      summary: 'Envoyer un code à usage unique (SMS)'
+      security: []
+      requestBody:
+        {
+          required: true,
+          content:
+            {
+              application/json:
+                {
+                  schema:
+                    { type: object, required: [identifier], properties: { identifier: { type: string } } },
+                },
+            },
+        }
+      responses:
+        '200': { $ref: '#/components/responses/Empty' }
+        '429': { $ref: '#/components/responses/Error' }
+  /auth/otp/verify:
+    post:
+      tags: [auth]
+      summary: 'Vérifier le code et ouvrir une session'
+      security: []
+      requestBody:
+        {
+          required: true,
+          content:
+            {
+              application/json:
+                {
+                  schema:
+                    {
+                      type: object,
+                      required: [identifier, code],
+                      properties:
+                        { identifier: { type: string }, code: { type: string, minLength: 6, maxLength: 6 } },
+                    },
+                },
+            },
+        }
+      responses:
+        '200': { $ref: '#/components/responses/AuthResult' }
+        '401': { $ref: '#/components/responses/Error' }
+  /auth/refresh:
+    post:
+      tags: [auth]
+      summary: "Obtenir un nouveau jeton d'accès"
+      security: []
+      requestBody:
+        {
+          required: true,
+          content:
+            {
+              application/json:
+                {
+                  schema:
+                    {
+                      type: object,
+                      required: [refreshToken],
+                      properties: { refreshToken: { type: string } },
+                    },
+                },
+            },
+        }
+      responses:
+        '200': { $ref: '#/components/responses/Tokens' }
+        '401': { $ref: '#/components/responses/Error' }
+  /auth/logout:
+    post:
+      tags: [auth]
+      summary: 'Révoquer la session courante'
+      responses:
+        '200': { $ref: '#/components/responses/Empty' }
+
+  /me:
+    get:
+      tags: [me]
+      summary: 'Profil du connecté'
+      responses:
+        { '200': { $ref: '#/components/responses/User' }, '401': { $ref: '#/components/responses/Error' } }
+    patch:
+      tags: [me]
+      summary: 'Modifier le profil (nom, e-mail ; changement de téléphone ⇒ vérification OTP, à valider)'
+      requestBody:
+        {
+          required: true,
+          content:
+            {
+              application/json:
+                {
+                  schema:
+                    {
+                      type: object,
+                      properties:
+                        {
+                          name: { type: string },
+                          email: { type: [string, 'null'] },
+                          phone: { type: string },
+                        },
+                    },
+                },
+            },
+        }
+      responses: { '200': { $ref: '#/components/responses/User' } }
+  /me/addresses:
+    get:
+      tags: [me]
+      summary: 'Adresses de livraison'
+      responses: { '200': { $ref: '#/components/responses/AddressList' } }
+    post:
+      tags: [me]
+      summary: 'Ajouter une adresse'
+      requestBody:
+        {
+          required: true,
+          content: { application/json: { schema: { $ref: '#/components/schemas/AddressInput' } } },
+        }
+      responses:
+        { '201': { $ref: '#/components/responses/Address' }, '422': { $ref: '#/components/responses/Error' } }
+  /me/addresses/{id}:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    patch:
+      tags: [me]
+      summary: 'Modifier une adresse (y compris `isDefault`)'
+      requestBody:
+        {
+          required: true,
+          content: { application/json: { schema: { $ref: '#/components/schemas/AddressInput' } } },
+        }
+      responses: { '200': { $ref: '#/components/responses/Address' } }
+    delete:
+      tags: [me]
+      summary: 'Supprimer une adresse'
+      responses: { '200': { $ref: '#/components/responses/Empty' } }
+  /me/notifications:
+    get:
+      tags: [me]
+      summary: 'Centre de notifications'
+      parameters: [{ $ref: '#/components/parameters/Page' }, { $ref: '#/components/parameters/PageSize' }]
+      responses: { '200': { $ref: '#/components/responses/NotificationList' } }
+  /me/notifications/{id}:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    patch:
+      tags: [me]
+      summary: 'Marquer une notification comme lue'
+      requestBody:
+        {
+          content:
+            { application/json: { schema: { type: object, properties: { read: { type: boolean } } } } },
+        }
+      responses:
+        {
+          '200':
+            {
+              description: OK,
+              content:
+                {
+                  application/json:
+                    {
+                      schema:
+                        {
+                          allOf:
+                            [
+                              { $ref: '#/components/schemas/Envelope' },
+                              {
+                                type: object,
+                                properties: { data: { $ref: '#/components/schemas/Notification' } },
+                              },
+                            ],
+                        },
+                    },
+                },
+            },
+        }
+  /me/notification-preferences:
+    get:
+      tags: [me]
+      summary: 'Préférences de notification'
+      responses: { '200': { $ref: '#/components/responses/Preferences' } }
+    patch:
+      tags: [me]
+      summary: 'Modifier les préférences (canaux disponibles à valider)'
+      requestBody:
+        {
+          required: true,
+          content: { application/json: { schema: { $ref: '#/components/schemas/NotificationPreferences' } } },
+        }
+      responses: { '200': { $ref: '#/components/responses/Preferences' } }
+
+  /categories:
+    get:
+      tags: [catalog]
+      summary: 'Catégories (arbre à plat avec parentId)'
+      security: []
+      responses: { '200': { $ref: '#/components/responses/CategoryList' } }
+  /products:
+    get:
+      tags: [catalog]
+      summary: 'Liste de produits (recherche, filtres, tri, pagination)'
+      security: []
+      parameters:
+        - { $ref: '#/components/parameters/Page' }
+        - { $ref: '#/components/parameters/PageSize' }
+        - { name: q, in: query, description: Nom ou référence/SKU, schema: { type: string } }
+        - { name: categorySlug, in: query, schema: { type: string } }
+        - { name: available, in: query, schema: { type: boolean } }
+        - { name: featured, in: query, schema: { type: boolean } }
+        - { name: minPrice, in: query, schema: { type: integer, minimum: 0 } }
+        - { name: maxPrice, in: query, schema: { type: integer, minimum: 0 } }
+        - { name: sort, in: query, schema: { type: string, enum: [newest, price_asc, price_desc, name] } }
+      responses: { '200': { $ref: '#/components/responses/ProductList' } }
+  /products/{id}:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    get:
+      tags: [catalog]
+      summary: "Fiche produit (le stock exact n'est pas exposé publiquement)"
+      security: []
+      responses:
+        { '200': { $ref: '#/components/responses/Product' }, '404': { $ref: '#/components/responses/Error' } }
+  /kits:
+    get:
+      tags: [catalog]
+      summary: 'Kits prédéfinis et kit personnalisable'
+      security: []
+      parameters: [{ $ref: '#/components/parameters/Page' }, { $ref: '#/components/parameters/PageSize' }]
+      responses: { '200': { $ref: '#/components/responses/KitList' } }
+  /kits/{id}:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    get:
+      tags: [catalog]
+      summary: 'Fiche kit (composition, mode de prix, disponibilité calculée)'
+      security: []
+      responses: { '200': { $ref: '#/components/responses/Kit' } }
+  /kits/validate:
+    post:
+      tags: [catalog]
+      summary: 'Valider une composition de kit personnalisé'
+      description: |
+        Règle obligatoire (CDC §3.4) : au moins un produit de la catégorie `riz` ET un de la catégorie `huile`.
+        Vérifie aussi stock, quantités min/max et composants autorisés. **Toujours 200** avec `valid: true|false`
+        (ce n'est pas une erreur HTTP) pour permettre un retour en direct dans le constructeur.
+      security: []
+      requestBody:
+        {
+          required: true,
+          content: { application/json: { schema: { $ref: '#/components/schemas/KitComposition' } } },
+        }
+      responses: { '200': { $ref: '#/components/responses/KitValidation' } }
+  /kits/price-preview:
+    post:
+      tags: [catalog]
+      summary: "Prix d'une composition, recalculé par le serveur"
+      security: []
+      requestBody:
+        {
+          required: true,
+          content: { application/json: { schema: { $ref: '#/components/schemas/KitComposition' } } },
+        }
+      responses: { '200': { $ref: '#/components/responses/PricePreview' } }
+
+  /cart:
+    get:
+      tags: [cart]
+      summary: 'Panier du client connecté (prix, stock et disponibilité recalculés)'
+      responses: { '200': { $ref: '#/components/responses/Cart' } }
+  /cart/items:
+    post:
+      tags: [cart]
+      summary: 'Ajouter une ligne (produit/variante ou kit ; composition pour un kit personnalisé)'
+      description: 'Cumule avec une ligne identique. Refuse un kit personnalisé sans riz ou sans huile (`422 KIT_RULE_VIOLATION`) et un produit en rupture (`409 OUT_OF_STOCK`).'
+      requestBody:
+        {
+          required: true,
+          content: { application/json: { schema: { $ref: '#/components/schemas/CartItemInput' } } },
+        }
+      responses:
+        {
+          '201': { $ref: '#/components/responses/Cart' },
+          '409': { $ref: '#/components/responses/Error' },
+          '422': { $ref: '#/components/responses/Error' },
+        }
+  /cart/items/{id}:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    patch:
+      tags: [cart]
+      summary: 'Modifier la quantité (0 = retirer)'
+      requestBody:
+        {
+          required: true,
+          content:
+            {
+              application/json:
+                {
+                  schema:
+                    {
+                      type: object,
+                      required: [quantity],
+                      properties: { quantity: { type: integer, minimum: 0 } },
+                    },
+                },
+            },
+        }
+      responses: { '200': { $ref: '#/components/responses/Cart' } }
+    delete:
+      tags: [cart]
+      summary: 'Retirer une ligne'
+      responses: { '200': { $ref: '#/components/responses/Cart' } }
+
+  /orders:
+    post:
+      tags: [orders]
+      summary: 'Créer une commande à partir du panier serveur'
+      description: |
+        Revalide prix, stock, règle des kits et adresse. Fige adresse, lignes (avec composition des kits) et totaux.
+        `Idempotency-Key` obligatoire. Si `expectedTotal` ≠ total serveur ⇒ `409 PRICE_CHANGED` (le client doit confirmer).
+        Vide le panier en cas de succès.
+      parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody:
+        {
+          required: true,
+          content: { application/json: { schema: { $ref: '#/components/schemas/CreateOrderRequest' } } },
+        }
+      responses:
+        '201': { $ref: '#/components/responses/Order' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+    get:
+      tags: [orders]
+      summary: 'Mes commandes'
+      parameters:
+        - { $ref: '#/components/parameters/Page' }
+        - { $ref: '#/components/parameters/PageSize' }
+        - { name: status, in: query, schema: { $ref: '#/components/schemas/OrderStatus' } }
+      responses: { '200': { $ref: '#/components/responses/OrderList' } }
+  /orders/{id}:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    get:
+      tags: [orders]
+      summary: "Détail d'une commande (les trois statuts sont indépendants)"
+      responses:
+        { '200': { $ref: '#/components/responses/Order' }, '404': { $ref: '#/components/responses/Error' } }
+  /orders/{id}/timeline:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    get:
+      tags: [orders]
+      summary: 'Historique des événements (date, acteur, ancien/nouvel état, motif)'
+      responses: { '200': { $ref: '#/components/responses/Timeline' } }
+  /orders/{id}/cancel-request:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    post:
+      tags: [orders]
+      summary: "Demander l'annulation (décision par l'administration)"
+      requestBody:
+        {
+          content:
+            { application/json: { schema: { type: object, properties: { reason: { type: string } } } } },
+        }
+      responses: { '200': { $ref: '#/components/responses/Order' } }
+
+  /payments/initiate:
+    post:
+      tags: [payments]
+      summary: 'Initier un paiement Mobile Money (comptant ou une échéance)'
+      description: |
+        `Idempotency-Key` obligatoire. Refuse (`409 PAYMENT_PENDING_VERIFICATION`) tant qu'un paiement de la commande
+        est en attente/en vérification (aucun double débit). Le résultat est confirmé **uniquement** par le prestataire
+        (webhook) ou un rapprochement : le front interroge `GET /payments/{id}`.
+        Prestataire, opérateurs, redirection vs USSD : `x-a-valider`.
+      parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody:
+        {
+          required: true,
+          content: { application/json: { schema: { $ref: '#/components/schemas/InitiatePaymentRequest' } } },
+        }
+      responses:
+        '201': { $ref: '#/components/responses/InitiatePayment' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /payments/{id}:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    get:
+      tags: [payments]
+      summary: "Statut d'un paiement"
+      responses: { '200': { $ref: '#/components/responses/Payment' } }
+  /payments:
+    get:
+      tags: [payments]
+      summary: 'Historique de mes paiements'
+      parameters: [{ $ref: '#/components/parameters/Page' }, { $ref: '#/components/parameters/PageSize' }]
+      responses: { '200': { $ref: '#/components/responses/PaymentList' } }
+  /payments/webhooks/{provider}:
+    parameters: [{ name: provider, in: path, required: true, schema: { type: string } }]
+    post:
+      tags: [payments]
+      summary: 'Webhook du prestataire (JAMAIS appelé par le front)'
+      description: "Signature vérifiée, traitement idempotent (un webhook reçu deux fois n'est comptabilisé qu'une fois)."
+      security: []
+      requestBody: { content: { application/json: { schema: { type: object } } } }
+      responses:
+        { '200': { $ref: '#/components/responses/Empty' }, '401': { $ref: '#/components/responses/Error' } }
+
+  /tickets:
+    get:
+      tags: [tickets]
+      summary: 'Mes réclamations'
+      parameters: [{ $ref: '#/components/parameters/Page' }, { $ref: '#/components/parameters/PageSize' }]
+      responses: { '200': { $ref: '#/components/responses/TicketList' } }
+    post:
+      tags: [tickets]
+      summary: "Ouvrir une réclamation (pièces jointes : endpoint d'upload à définir)"
+      requestBody:
+        {
+          required: true,
+          content: { application/json: { schema: { $ref: '#/components/schemas/CreateTicketRequest' } } },
+        }
+      responses: { '201': { $ref: '#/components/responses/Ticket' } }
+  /tickets/{id}:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    get:
+      tags: [tickets]
+      summary: "Détail et échanges d'une réclamation"
+      responses: { '200': { $ref: '#/components/responses/Ticket' } }
+
+  /admin/reports/dashboard:
+    get:
+      tags: [admin]
+      summary: 'Indicateurs du tableau de bord (filtres période/catégorie/opérateur à ajouter)'
+      responses:
+        {
+          '200': { $ref: '#/components/responses/Dashboard' },
+          '403': { $ref: '#/components/responses/Error' },
+        }
+  /admin/products:
+    get:
+      tags: [admin]
+      summary: 'Produits (y compris inactifs, avec stock exact)'
+      parameters:
+        [
+          { $ref: '#/components/parameters/Page' },
+          { $ref: '#/components/parameters/PageSize' },
+          { name: q, in: query, schema: { type: string } },
+        ]
+      responses: { '200': { $ref: '#/components/responses/ProductList' } }
+    post:
+      tags: [admin]
+      summary: 'Créer un produit'
+      requestBody:
+        {
+          required: true,
+          content: { application/json: { schema: { $ref: '#/components/schemas/ProductUpsert' } } },
+        }
+      responses: { '201': { $ref: '#/components/responses/Product' } }
+  /admin/products/{id}:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    patch:
+      tags: [admin]
+      summary: 'Modifier un produit (prix : audit obligatoire)'
+      requestBody:
+        {
+          required: true,
+          content: { application/json: { schema: { $ref: '#/components/schemas/ProductUpsert' } } },
+        }
+      responses: { '200': { $ref: '#/components/responses/Product' } }
+    delete:
+      tags: [admin]
+      summary: 'Supprimer / archiver un produit'
+      responses: { '200': { $ref: '#/components/responses/Empty' } }
+  /admin/kits:
+    get:
+      tags: [admin]
+      summary: 'Kits'
+      parameters: [{ $ref: '#/components/parameters/Page' }, { $ref: '#/components/parameters/PageSize' }]
+      responses: { '200': { $ref: '#/components/responses/KitList' } }
+    post:
+      tags: [admin]
+      summary: 'Créer un kit prédéfini (composition + prix fixe ou calculé)'
+      requestBody:
+        { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/Kit' } } } }
+      responses: { '201': { $ref: '#/components/responses/Kit' } }
+  /admin/kits/{id}:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    patch:
+      tags: [admin]
+      summary: 'Modifier un kit'
+      requestBody:
+        { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/Kit' } } } }
+      responses: { '200': { $ref: '#/components/responses/Kit' } }
+    delete:
+      tags: [admin]
+      summary: 'Supprimer / archiver un kit'
+      responses: { '200': { $ref: '#/components/responses/Empty' } }
+  /admin/orders:
+    get:
+      tags: [admin]
+      summary: 'Commandes (recherche référence/client/date/statut)'
+      parameters:
+        - { $ref: '#/components/parameters/Page' }
+        - { $ref: '#/components/parameters/PageSize' }
+        - { name: q, in: query, schema: { type: string } }
+        - { name: status, in: query, schema: { $ref: '#/components/schemas/OrderStatus' } }
+      responses: { '200': { $ref: '#/components/responses/OrderList' } }
+  /admin/orders/{id}:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    get:
+      tags: [admin]
+      summary: 'Détail commande (paiements, historique)'
+      responses: { '200': { $ref: '#/components/responses/Order' } }
+    patch:
+      tags: [admin]
+      summary: 'Changer le statut (transitions autorisées vérifiées, événement audité)'
+      requestBody:
+        {
+          required: true,
+          content:
+            {
+              application/json:
+                {
+                  schema:
+                    {
+                      type: object,
+                      required: [status],
+                      properties:
+                        { status: { $ref: '#/components/schemas/OrderStatus' }, reason: { type: string } },
+                    },
+                },
+            },
+        }
+      responses:
+        { '200': { $ref: '#/components/responses/Order' }, '409': { $ref: '#/components/responses/Error' } }
+  /admin/stocks:
+    get:
+      tags: [admin]
+      summary: "Stocks et seuils d'alerte"
+      parameters: [{ $ref: '#/components/parameters/Page' }, { $ref: '#/components/parameters/PageSize' }]
+      responses: { '200': { $ref: '#/components/responses/StockList' } }
+  /admin/stock-movements:
+    post:
+      tags: [admin]
+      summary: "Enregistrer un mouvement (entrée, sortie, ajustement) — motif obligatoire, attribué à l'utilisateur"
+      requestBody:
+        {
+          required: true,
+          content: { application/json: { schema: { $ref: '#/components/schemas/StockMovementInput' } } },
+        }
+      responses: { '201': { description: Stock mis à jour } }
+  /admin/deliveries:
+    get:
+      tags: [admin]
+      summary: 'Livraisons (un livreur ne voit que les siennes)'
+      parameters:
+        [
+          { $ref: '#/components/parameters/Page' },
+          { $ref: '#/components/parameters/PageSize' },
+          { name: status, in: query, schema: { $ref: '#/components/schemas/DeliveryStatus' } },
+        ]
+      responses: { '200': { $ref: '#/components/responses/DeliveryList' } }
+  /admin/deliveries/{id}:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    patch:
+      tags: [admin]
+      summary: "Affecter un agent, planifier, changer l'étape (preuve de livraison, motif d'échec)"
+      requestBody:
+        {
+          required: true,
+          content:
+            {
+              application/json:
+                {
+                  schema:
+                    {
+                      type: object,
+                      properties:
+                        {
+                          status: { $ref: '#/components/schemas/DeliveryStatus' },
+                          agentName: { type: string },
+                          scheduledAt: { type: string, format: date-time },
+                        },
+                    },
+                },
+            },
+        }
+      responses: { '200': { description: Livraison mise à jour } }
+  /admin/payments:
+    get:
+      tags: [admin]
+      summary: 'Paiements (rapprochement, écarts, soldes)'
+      parameters: [{ $ref: '#/components/parameters/Page' }, { $ref: '#/components/parameters/PageSize' }]
+      responses: { '200': { $ref: '#/components/responses/PaymentList' } }
+  /admin/tickets:
+    get:
+      tags: [admin]
+      summary: 'Réclamations'
+      parameters:
+        [
+          { $ref: '#/components/parameters/Page' },
+          { $ref: '#/components/parameters/PageSize' },
+          { name: status, in: query, schema: { $ref: '#/components/schemas/TicketStatus' } },
+        ]
+      responses: { '200': { $ref: '#/components/responses/TicketList' } }
+  /admin/tickets/{id}:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    patch:
+      tags: [admin]
+      summary: "Répondre / changer le statut d'une réclamation"
+      requestBody:
+        {
+          required: true,
+          content:
+            {
+              application/json:
+                {
+                  schema:
+                    {
+                      type: object,
+                      properties:
+                        { status: { $ref: '#/components/schemas/TicketStatus' }, reply: { type: string } },
+                    },
+                },
+            },
+        }
+      responses: { '200': { $ref: '#/components/responses/Ticket' } }
+  /admin/users:
+    get:
+      tags: [admin]
+      summary: 'Utilisateurs et rôles (SUPER_ADMIN)'
+      parameters: [{ $ref: '#/components/parameters/Page' }, { $ref: '#/components/parameters/PageSize' }]
+      responses: { '200': { $ref: '#/components/responses/UserList' } }
+  /admin/users/{id}:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    patch:
+      tags: [admin]
+      summary: 'Changer le rôle / désactiver un compte (révoque les sessions, audité)'
+      requestBody:
+        {
+          required: true,
+          content:
+            {
+              application/json:
+                {
+                  schema:
+                    {
+                      type: object,
+                      properties:
+                        {
+                          role: { $ref: '#/components/schemas/Role' },
+                          status: { type: string, enum: [ACTIVE, DISABLED] },
+                        },
+                    },
+                },
+            },
+        }
+      responses: { '200': { $ref: '#/components/responses/User' } }
+
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
+  parameters:
+    Id: { name: id, in: path, required: true, schema: { type: string } }
+    Page: { name: page, in: query, schema: { type: integer, minimum: 1, default: 1 } }
+    PageSize: { name: pageSize, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 12 } }
+    IdempotencyKey:
+      {
+        name: Idempotency-Key,
+        in: header,
+        required: true,
+        description: UUID généré par le client,
+        schema: { type: string, format: uuid },
+      }
+  responses:
+    Error:
+      description: 'Erreur (même enveloppe, `data: null`)'
+      content: { application/json: { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } }
+    Empty:
+      {
+        description: OK sans données,
+        content: { application/json: { schema: { $ref: '#/components/schemas/Envelope' } } },
+      }
+    AuthResult:
+      {
+        description: OK,
+        content:
+          {
+            application/json:
+              {
+                schema:
+                  {
+                    allOf:
+                      [
+                        { $ref: '#/components/schemas/Envelope' },
+                        { type: object, properties: { data: { $ref: '#/components/schemas/AuthResult' } } },
+                      ],
+                  },
+              },
+          },
+      }
+    Tokens:
+      {
+        description: OK,
+        content:
+          {
+            application/json:
+              {
+                schema:
+                  {
+                    allOf:
+                      [
+                        { $ref: '#/components/schemas/Envelope' },
+                        { type: object, properties: { data: { $ref: '#/components/schemas/AuthTokens' } } },
+                      ],
+                  },
+              },
+          },
+      }
+    User:
+      {
+        description: OK,
+        content:
+          {
+            application/json:
+              {
+                schema:
+                  {
+                    allOf:
+                      [
+                        { $ref: '#/components/schemas/Envelope' },
+                        { type: object, properties: { data: { $ref: '#/components/schemas/User' } } },
+                      ],
+                  },
+              },
+          },
+      }
+    UserList:
+      {
+        description: OK,
+        content:
+          {
+            application/json:
+              {
+                schema:
+                  {
+                    allOf:
+                      [
+                        { $ref: '#/components/schemas/Envelope' },
+                        {
+                          type: object,
+                          properties: { data: { type: array, items: { $ref: '#/components/schemas/User' } } },
+                        },
+                      ],
+                  },
+              },
+          },
+      }
+    Address:
+      {
+        description: OK,
+        content:
+          {
+            application/json:
+              {
+                schema:
+                  {
+                    allOf:
+                      [
+                        { $ref: '#/components/schemas/Envelope' },
+                        { type: object, properties: { data: { $ref: '#/components/schemas/Address' } } },
+                      ],
+                  },
+              },
+          },
+      }
+    AddressList:
+      {
+        description: OK,
+        content:
+          {
+            application/json:
+              {
+                schema:
+                  {
+                    allOf:
+                      [
+                        { $ref: '#/components/schemas/Envelope' },
+                        {
+                          type: object,
+                          properties:
+                            { data: { type: array, items: { $ref: '#/components/schemas/Address' } } },
+                        },
+                      ],
+                  },
+              },
+          },
+      }
+    NotificationList:
+      {
+        description: OK,
+        content:
+          {
+            application/json:
+              {
+                schema:
+                  {
+                    allOf:
+                      [
+                        { $ref: '#/components/schemas/Envelope' },
+                        {
+                          type: object,
+                          properties:
+                            { data: { type: array, items: { $ref: '#/components/schemas/Notification' } } },
+                        },
+                      ],
+                  },
+              },
+          },
+      }
+    Preferences:
+      {
+        description: OK,
+        content:
+          {
+            application/json:
+              {
+                schema:
+                  {
+                    allOf:
+                      [
+                        { $ref: '#/components/schemas/Envelope' },
+                        {
+                          type: object,
+                          properties: { data: { $ref: '#/components/schemas/NotificationPreferences' } },
+                        },
+                      ],
+                  },
+              },
+          },
+      }
+    CategoryList:
+      {
+        description: OK,
+        content:
+          {
+            application/json:
+              {
+                schema:
+                  {
+                    allOf:
+                      [
+                        { $ref: '#/components/schemas/Envelope' },
+                        {
+                          type: object,
+                          properties:
+                            { data: { type: array, items: { $ref: '#/components/schemas/Category' } } },
+                        },
+                      ],
+                  },
+              },
+          },
+      }
+    Product:
+      {
+        description: OK,
+        content:
+          {
+            application/json:
+              {
+                schema:
+                  {
+                    allOf:
+                      [
+                        { $ref: '#/components/schemas/Envelope' },
+                        { type: object, properties: { data: { $ref: '#/components/schemas/Product' } } },
+                      ],
+                  },
+              },
+          },
+      }
+    ProductList:
+      {
+        description: OK,
+        content:
+          {
+            application/json:
+              {
+                schema:
+                  {
+                    allOf:
+                      [
+                        { $ref: '#/components/schemas/Envelope' },
+                        {
+                          type: object,
+                          properties:
+                            { data: { type: array, items: { $ref: '#/components/schemas/Product' } } },
+                        },
+                      ],
+                  },
+              },
+          },
+      }
+    Kit:
+      {
+        description: OK,
+        content:
+          {
+            application/json:
+              {
+                schema:
+                  {
+                    allOf:
+                      [
+                        { $ref: '#/components/schemas/Envelope' },
+                        { type: object, properties: { data: { $ref: '#/components/schemas/Kit' } } },
+                      ],
+                  },
+              },
+          },
+      }
+    KitList:
+      {
+        description: OK,
+        content:
+          {
+            application/json:
+              {
+                schema:
+                  {
+                    allOf:
+                      [
+                        { $ref: '#/components/schemas/Envelope' },
+                        {
+                          type: object,
+                          properties: { data: { type: array, items: { $ref: '#/components/schemas/Kit' } } },
+                        },
+                      ],
+                  },
+              },
+          },
+      }
+    KitValidation:
+      {
+        description: OK,
+        content:
+          {
+            application/json:
+              {
+                schema:
+                  {
+                    allOf:
+                      [
+                        { $ref: '#/components/schemas/Envelope' },
+                        {
+                          type: object,
+                          properties: { data: { $ref: '#/components/schemas/KitValidationResult' } },
+                        },
+                      ],
+                  },
+              },
+          },
+      }
+    PricePreview:
+      {
+        description: OK,
+        content:
+          {
+            application/json:
+              {
+                schema:
+                  {
+                    allOf:
+                      [
+                        { $ref: '#/components/schemas/Envelope' },
+                        {
+                          type: object,
+                          properties: { data: { $ref: '#/components/schemas/KitPricePreview' } },
+                        },
+                      ],
+                  },
+              },
+          },
+      }
+    Cart:
+      {
+        description: OK,
+        content:
+          {
+            application/json:
+              {
+                schema:
+                  {
+                    allOf:
+                      [
+                        { $ref: '#/components/schemas/Envelope' },
+                        { type: object, properties: { data: { $ref: '#/components/schemas/Cart' } } },
+                      ],
+                  },
+              },
+          },
+      }
+    Order:
+      {
+        description: OK,
+        content:
+          {
+            application/json:
+              {
+                schema:
+                  {
+                    allOf:
+                      [
+                        { $ref: '#/components/schemas/Envelope' },
+                        { type: object, properties: { data: { $ref: '#/components/schemas/Order' } } },
+                      ],
+                  },
+              },
+          },
+      }
+    OrderList:
+      {
+        description: OK,
+        content:
+          {
+            application/json:
+              {
+                schema:
+                  {
+                    allOf:
+                      [
+                        { $ref: '#/components/schemas/Envelope' },
+                        {
+                          type: object,
+                          properties:
+                            { data: { type: array, items: { $ref: '#/components/schemas/Order' } } },
+                        },
+                      ],
+                  },
+              },
+          },
+      }
+    Timeline:
+      {
+        description: OK,
+        content:
+          {
+            application/json:
+              {
+                schema:
+                  {
+                    allOf:
+                      [
+                        { $ref: '#/components/schemas/Envelope' },
+                        {
+                          type: object,
+                          properties:
+                            { data: { type: array, items: { $ref: '#/components/schemas/TimelineEvent' } } },
+                        },
+                      ],
+                  },
+              },
+          },
+      }
+    Payment:
+      {
+        description: OK,
+        content:
+          {
+            application/json:
+              {
+                schema:
+                  {
+                    allOf:
+                      [
+                        { $ref: '#/components/schemas/Envelope' },
+                        { type: object, properties: { data: { $ref: '#/components/schemas/Payment' } } },
+                      ],
+                  },
+              },
+          },
+      }
+    PaymentList:
+      {
+        description: OK,
+        content:
+          {
+            application/json:
+              {
+                schema:
+                  {
+                    allOf:
+                      [
+                        { $ref: '#/components/schemas/Envelope' },
+                        {
+                          type: object,
+                          properties:
+                            { data: { type: array, items: { $ref: '#/components/schemas/Payment' } } },
+                        },
+                      ],
+                  },
+              },
+          },
+      }
+    InitiatePayment:
+      {
+        description: Paiement créé,
+        content:
+          {
+            application/json:
+              {
+                schema:
+                  {
+                    allOf:
+                      [
+                        { $ref: '#/components/schemas/Envelope' },
+                        {
+                          type: object,
+                          properties: { data: { $ref: '#/components/schemas/InitiatePaymentResult' } },
+                        },
+                      ],
+                  },
+              },
+          },
+      }
+    Ticket:
+      {
+        description: OK,
+        content:
+          {
+            application/json:
+              {
+                schema:
+                  {
+                    allOf:
+                      [
+                        { $ref: '#/components/schemas/Envelope' },
+                        { type: object, properties: { data: { $ref: '#/components/schemas/Ticket' } } },
+                      ],
+                  },
+              },
+          },
+      }
+    TicketList:
+      {
+        description: OK,
+        content:
+          {
+            application/json:
+              {
+                schema:
+                  {
+                    allOf:
+                      [
+                        { $ref: '#/components/schemas/Envelope' },
+                        {
+                          type: object,
+                          properties:
+                            { data: { type: array, items: { $ref: '#/components/schemas/Ticket' } } },
+                        },
+                      ],
+                  },
+              },
+          },
+      }
+    Dashboard:
+      {
+        description: OK,
+        content:
+          {
+            application/json:
+              {
+                schema:
+                  {
+                    allOf:
+                      [
+                        { $ref: '#/components/schemas/Envelope' },
+                        { type: object, properties: { data: { $ref: '#/components/schemas/Dashboard' } } },
+                      ],
+                  },
+              },
+          },
+      }
+    StockList:
+      {
+        description: OK,
+        content:
+          {
+            application/json:
+              {
+                schema:
+                  {
+                    allOf:
+                      [
+                        { $ref: '#/components/schemas/Envelope' },
+                        {
+                          type: object,
+                          properties:
+                            { data: { type: array, items: { $ref: '#/components/schemas/StockItem' } } },
+                        },
+                      ],
+                  },
+              },
+          },
+      }
+    DeliveryList:
+      {
+        description: OK,
+        content:
+          {
+            application/json:
+              {
+                schema:
+                  {
+                    allOf:
+                      [
+                        { $ref: '#/components/schemas/Envelope' },
+                        {
+                          type: object,
+                          properties:
+                            { data: { type: array, items: { $ref: '#/components/schemas/Delivery' } } },
+                        },
+                      ],
+                  },
+              },
+          },
+      }
+
+  schemas:
+    Pagination:
+      type: object
+      required: [page, pageSize, total, totalPages]
+      properties:
+        {
+          page: { type: integer },
+          pageSize: { type: integer },
+          total: { type: integer },
+          totalPages: { type: integer },
+        }
+    FieldError:
+      type: object
+      required: [message]
+      properties: { field: { type: string }, code: { type: string }, message: { type: string } }
+    Envelope:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          {
+            type: string,
+            description: 'Code applicatif stable, ex. OK, VALIDATION_ERROR, UNAUTHENTICATED, FORBIDDEN, NOT_FOUND, CONFLICT, OUT_OF_STOCK, KIT_RULE_VIOLATION, PRICE_CHANGED, PAYMENT_PENDING_VERIFICATION, RATE_LIMITED, INTERNAL_ERROR',
+          }
+        message: { type: string, description: Message lisible en français }
+        data: {}
+        pagination: { oneOf: [{ $ref: '#/components/schemas/Pagination' }, { type: 'null' }] }
+    ErrorEnvelope:
+      allOf:
+        - { $ref: '#/components/schemas/Envelope' }
+        - type: object
+          properties:
+            data: { type: 'null' }
+            errors: { type: array, items: { $ref: '#/components/schemas/FieldError' } }
+    Role:
+      {
+        type: string,
+        enum:
+          [
+            CUSTOMER,
+            SUPER_ADMIN,
+            CATALOG_MANAGER,
+            STOCK_MANAGER,
+            ORDER_MANAGER,
+            FINANCE_MANAGER,
+            DELIVERY_AGENT,
+            CUSTOMER_SERVICE,
+          ],
+      }
+    OrderStatus:
+      {
+        type: string,
+        enum:
+          [
+            DRAFT,
+            PENDING_PAYMENT,
+            PARTIALLY_PAID,
+            PAID,
+            PREPARING,
+            READY_TO_SHIP,
+            COMPLETED,
+            CANCELLED,
+            DISPUTED,
+          ],
+      }
+    PaymentStatus:
+      {
+        type: string,
+        enum:
+          [CREATED, PENDING, VERIFYING, CONFIRMED, FAILED, EXPIRED, CANCELLED, REFUNDED, PARTIALLY_REFUNDED],
+      }
+    DeliveryStatus:
+      { type: string, enum: [NOT_PLANNED, TO_PLAN, PLANNED, IN_PROGRESS, DELIVERED, FAILED, RETURNED] }
+    PaymentProvider:
+      {
+        type: string,
+        enum: [ORANGE_MONEY, WAVE],
+        x-a-valider: Opérateurs réellement supportés par le prestataire retenu,
+      }
+    PaymentPlan: { type: string, enum: [FULL, INSTALLMENTS], x-a-valider: Politique des paiements échelonnés }
+    TicketStatus: { type: string, enum: [OPEN, IN_PROGRESS, WAITING_CUSTOMER, RESOLVED, CLOSED] }
+    TicketReason:
+      { type: string, enum: [ORDER_DELAY, DAMAGED_PRODUCT, MISSING_ITEM, PAYMENT_ISSUE, CANCELLATION, OTHER] }
+    User:
+      type: object
+      required: [id, name, role]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        phone: { type: [string, 'null'] }
+        email: { type: [string, 'null'] }
+        role: { $ref: '#/components/schemas/Role' }
+        status: { type: string, enum: [ACTIVE, DISABLED] }
+        createdAt: { type: string, format: date-time }
+    RegisterRequest:
+      type: object
+      required: [name, phone, acceptTerms]
+      properties:
+        name: { type: string, minLength: 2 }
+        phone: { type: string, description: 'Format ivoirien, ex. +225 07 00 00 00 00' }
+        email: { type: [string, 'null'], format: email }
+        password:
+          { type: string, minLength: 8, description: Absent si connexion par OTP uniquement (à valider) }
+        acceptTerms: { type: boolean, const: true }
+    LoginRequest:
+      type: object
+      required: [identifier, password]
+      properties:
+        { identifier: { type: string, description: Téléphone ou e-mail }, password: { type: string } }
+    AuthTokens:
+      type: object
+      required: [accessToken, refreshToken]
+      properties:
+        accessToken: { type: string }
+        refreshToken: { type: string }
+        tokenType: { type: string, default: Bearer }
+        expiresIn: { type: integer, description: Secondes }
+    AuthResult:
+      type: object
+      required: [user, tokens]
+      properties:
+        { user: { $ref: '#/components/schemas/User' }, tokens: { $ref: '#/components/schemas/AuthTokens' } }
+    AddressInput:
+      type: object
+      required: [label, recipientName, phone, commune, quarter, street]
+      properties:
+        label: { type: string }
+        recipientName: { type: string }
+        phone: { type: string }
+        commune: { type: string, description: 'Communes couvertes : liste à valider' }
+        quarter: { type: string }
+        street: { type: string }
+        details: { type: [string, 'null'] }
+        isDefault: { type: boolean }
+    Address:
+      allOf:
+        - { $ref: '#/components/schemas/AddressInput' }
+        - { type: object, required: [id], properties: { id: { type: string } } }
+    Category:
+      type: object
+      required: [id, name, slug]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        slug:
+          {
+            type: string,
+            description: 'Identifiant stable ; la règle des kits repose sur les slugs `riz` et `huile`',
+          }
+        description: { type: [string, 'null'] }
+        parentId: { type: [string, 'null'] }
+        active: { type: boolean }
+    ProductImage:
+      type: object
+      required: [url]
+      properties: { url: { type: string }, alt: { type: string } }
+    ProductVariant:
+      type: object
+      required: [id, sku, label, price, available]
+      properties:
+        id: { type: string }
+        sku: { type: string }
+        label: { type: string, description: 'ex. « Sac 25 kg »' }
+        price: { type: integer, description: XOF }
+        available: { type: boolean }
+    Product:
+      type: object
+      required: [id, sku, slug, name, categoryId, categorySlug, price, inStock]
+      properties:
+        id: { type: string }
+        sku: { type: string }
+        slug: { type: string }
+        name: { type: string }
+        brand: { type: [string, 'null'] }
+        shortDescription: { type: string }
+        description: { type: string }
+        categoryId: { type: string }
+        categorySlug: { type: string }
+        categoryName: { type: string }
+        images: { type: array, items: { $ref: '#/components/schemas/ProductImage' } }
+        price: { type: integer, description: 'Prix de base XOF (prix « à partir de » si variantes)' }
+        promoPrice: { type: [integer, 'null'] }
+        promoEndsAt: { type: [string, 'null'], format: date-time }
+        unit: { type: string }
+        minQuantity: { type: integer }
+        maxQuantity: { type: [integer, 'null'], x-a-valider: Quantités min/max commandables }
+        variants: { type: array, items: { $ref: '#/components/schemas/ProductVariant' } }
+        inStock: { type: boolean }
+        stockQuantity: { type: [integer, 'null'], description: 'null côté public ; exact côté /admin' }
+        active: { type: boolean }
+        featured: { type: boolean }
+        details:
+          type: [object, 'null']
+          properties:
+            {
+              composition: { type: [string, 'null'] },
+              origin: { type: [string, 'null'] },
+              storage: { type: [string, 'null'] },
+            }
+    ProductUpsert:
+      type: object
+      properties:
+        sku: { type: string }
+        name: { type: string }
+        categoryId: { type: string }
+        price: { type: integer }
+        description: { type: string }
+        stockQuantity: { type: integer }
+        active: { type: boolean }
+    KitComponent:
+      type: object
+      required: [productId, productName, quantity, unitPrice]
+      properties:
+        productId: { type: string }
+        variantId: { type: [string, 'null'] }
+        productName: { type: string }
+        variantLabel: { type: [string, 'null'] }
+        quantity: { type: integer, minimum: 1 }
+        unitPrice: { type: integer }
+    Kit:
+      type: object
+      required: [id, slug, type, name, price, available]
+      properties:
+        id: { type: string }
+        slug: { type: string }
+        type: { type: string, enum: [PREDEFINED, CUSTOM] }
+        name: { type: string }
+        description: { type: string }
+        images: { type: array, items: { $ref: '#/components/schemas/ProductImage' } }
+        pricingMode:
+          {
+            type: string,
+            enum: [FIXED, COMPUTED],
+            description: 'Prix fixe ou somme des composants — affiché sans ambiguïté (CDC §3.3)',
+          }
+        price: { type: integer, description: 'Prix du kit ; « à partir de » pour un kit CUSTOM' }
+        components: { type: array, items: { $ref: '#/components/schemas/KitComponent' } }
+        available: { type: boolean, description: Calculé serveur à partir du stock des composants }
+        active: { type: boolean }
+        customization:
+          type: [object, 'null']
+          description: 'Règles du kit personnalisable'
+          properties:
+            requiredCategorySlugs: { type: array, items: { type: string }, example: [riz, huile] }
+            minItems: { type: [integer, 'null'], x-a-valider: true }
+            maxItems: { type: [integer, 'null'], x-a-valider: true }
+    KitCompositionItem:
+      type: object
+      required: [productId, quantity]
+      properties:
+        productId: { type: string }
+        variantId: { type: [string, 'null'] }
+        quantity: { type: integer, minimum: 1 }
+    KitComposition:
+      type: object
+      required: [items]
+      properties:
+        kitId: { type: [string, 'null'], description: Kit de type CUSTOM concerné }
+        items: { type: array, items: { $ref: '#/components/schemas/KitCompositionItem' } }
+    KitValidationResult:
+      type: object
+      required: [valid, errors]
+      properties:
+        valid: { type: boolean }
+        errors:
+          type: array
+          items:
+            type: object
+            required: [code, message]
+            properties:
+              code:
+                { type: string, enum: [MISSING_CATEGORY, OUT_OF_STOCK, QUANTITY_LIMIT, NOT_ALLOWED, EMPTY] }
+              message: { type: string }
+              categorySlug: { type: [string, 'null'], description: 'Catégorie manquante, ex. huile' }
+              productId: { type: [string, 'null'] }
+    KitPricePreview:
+      type: object
+      required: [lines, subtotal, total]
+      properties:
+        currency: { type: string, const: XOF }
+        lines:
+          type: array
+          items:
+            type: object
+            required: [productId, label, quantity, unitPrice, lineTotal]
+            properties:
+              productId: { type: string }
+              variantId: { type: [string, 'null'] }
+              label: { type: string }
+              quantity: { type: integer }
+              unitPrice: { type: integer }
+              lineTotal: { type: integer }
+        subtotal: { type: integer }
+        discount: { type: integer }
+        total: { type: integer }
+    CartItemInput:
+      type: object
+      required: [type, quantity]
+      properties:
+        type: { type: string, enum: [PRODUCT, KIT] }
+        productId: { type: [string, 'null'] }
+        variantId: { type: [string, 'null'] }
+        kitId: { type: [string, 'null'] }
+        composition:
+          {
+            type: [array, 'null'],
+            items: { $ref: '#/components/schemas/KitCompositionItem' },
+            description: Pour un kit personnalisé,
+          }
+        quantity: { type: integer, minimum: 1 }
+    CartLine:
+      type: object
+      required: [id, type, label, quantity, unitPrice, lineTotal]
+      properties:
+        id: { type: string }
+        type: { type: string, enum: [PRODUCT, KIT] }
+        productId: { type: [string, 'null'] }
+        variantId: { type: [string, 'null'] }
+        kitId: { type: [string, 'null'] }
+        composition: { type: [array, 'null'], items: { $ref: '#/components/schemas/KitCompositionItem' } }
+        label: { type: string }
+        variantLabel: { type: [string, 'null'] }
+        quantity: { type: integer }
+        unitPrice: { type: integer }
+        lineTotal: { type: integer }
+        available: { type: boolean }
+        issue: { type: [string, 'null'], description: 'ex. « Stock insuffisant », « Prix modifié »' }
+    Cart:
+      type: object
+      required: [lines, subtotal, total]
+      properties:
+        id: { type: string }
+        lines: { type: array, items: { $ref: '#/components/schemas/CartLine' } }
+        subtotal: { type: integer }
+        deliveryFee: { type: integer, x-a-valider: Barème des frais de livraison }
+        total: { type: integer }
+        currency: { type: string, const: XOF }
+    OrderLine:
+      type: object
+      required: [id, type, label, quantity, unitPrice, lineTotal]
+      properties:
+        id: { type: string }
+        type: { type: string, enum: [PRODUCT, KIT] }
+        label: { type: string }
+        quantity: { type: integer }
+        unitPrice: { type: integer }
+        lineTotal: { type: integer }
+        composition:
+          {
+            type: [array, 'null'],
+            items: { $ref: '#/components/schemas/KitComponent' },
+            description: Composition FIGÉE des kits,
+          }
+    Installment:
+      type: object
+      required: [id, number, expectedAmount, receivedAmount, status]
+      properties:
+        id: { type: string }
+        number: { type: integer }
+        expectedAmount: { type: integer }
+        receivedAmount: { type: integer }
+        dueDate: { type: [string, 'null'], format: date-time }
+        status: { type: string, enum: [DUE, PARTIAL, PAID, OVERDUE] }
+        reference: { type: [string, 'null'] }
+    Order:
+      type: object
+      required:
+        [
+          id,
+          reference,
+          status,
+          deliveryStatus,
+          paymentPlan,
+          lines,
+          address,
+          subtotal,
+          deliveryFee,
+          total,
+          paidAmount,
+          balance,
+          createdAt,
+        ]
+      properties:
+        id: { type: string }
+        reference: { type: string, example: KTR-2612-0003 }
+        status: { $ref: '#/components/schemas/OrderStatus' }
+        paymentStatus:
+          {
+            oneOf: [{ $ref: '#/components/schemas/PaymentStatus' }, { type: 'null' }],
+            description: Dernier statut de paiement,
+          }
+        deliveryStatus: { $ref: '#/components/schemas/DeliveryStatus' }
+        paymentPlan: { $ref: '#/components/schemas/PaymentPlan' }
+        lines: { type: array, items: { $ref: '#/components/schemas/OrderLine' } }
+        address: { type: object, description: Adresse FIGÉE à la commande (sans id) }
+        subtotal: { type: integer }
+        deliveryFee: { type: integer }
+        total: { type: integer }
+        paidAmount: { type: integer }
+        balance: { type: integer }
+        installments: { type: array, items: { $ref: '#/components/schemas/Installment' } }
+        note: { type: [string, 'null'] }
+        cancellationRequested: { type: boolean }
+        createdAt: { type: string, format: date-time }
+        customerName: { type: [string, 'null'], description: Renseigné côté admin }
+    CreateOrderRequest:
+      type: object
+      required: [addressId, paymentPlan, acceptTerms]
+      properties:
+        addressId: { type: string }
+        paymentPlan: { $ref: '#/components/schemas/PaymentPlan' }
+        note: { type: [string, 'null'], maxLength: 500 }
+        acceptTerms: { type: boolean, const: true }
+        expectedTotal: { type: integer, description: Total affiché au client ; écart ⇒ 409 PRICE_CHANGED }
+    TimelineEvent:
+      type: object
+      required: [id, at, domain, actor, toStatus, label]
+      properties:
+        id: { type: string }
+        at: { type: string, format: date-time }
+        domain: { type: string, enum: [ORDER, PAYMENT, DELIVERY] }
+        actor: { type: string, enum: [CUSTOMER, ADMIN, DELIVERY, SYSTEM] }
+        fromStatus: { type: [string, 'null'] }
+        toStatus: { type: string }
+        label: { type: string }
+        reason: { type: [string, 'null'] }
+    Payment:
+      type: object
+      required: [id, orderId, provider, amount, status, createdAt]
+      properties:
+        id: { type: string }
+        orderId: { type: string }
+        orderReference: { type: string }
+        provider: { $ref: '#/components/schemas/PaymentProvider' }
+        amount: { type: integer }
+        status: { $ref: '#/components/schemas/PaymentStatus' }
+        installmentId: { type: [string, 'null'] }
+        externalReference: { type: [string, 'null'] }
+        failureReason: { type: [string, 'null'] }
+        createdAt: { type: string, format: date-time }
+        expiresAt: { type: [string, 'null'], format: date-time }
+    InitiatePaymentRequest:
+      type: object
+      required: [orderId, provider, payerPhone]
+      properties:
+        orderId: { type: string }
+        provider: { $ref: '#/components/schemas/PaymentProvider' }
+        payerPhone: { type: string, description: Numéro Mobile Money qui paie }
+        amount: { type: integer, description: Absent = solde de l'échéance due ; contrôlé par le serveur }
+        installmentId: { type: string }
+    InitiatePaymentResult:
+      type: object
+      required: [payment, nextAction]
+      properties:
+        payment: { $ref: '#/components/schemas/Payment' }
+        nextAction:
+          type: object
+          required: [type, message]
+          properties:
+            type:
+              {
+                type: string,
+                enum: [REDIRECT, USSD_PUSH, WAIT],
+                description: 'Dépend du prestataire (à valider)',
+              }
+            url: { type: [string, 'null'] }
+            message: { type: string }
+    Notification:
+      type: object
+      required: [id, event, title, body, createdAt]
+      properties:
+        id: { type: string }
+        event: { type: string }
+        title: { type: string }
+        body: { type: string }
+        orderId: { type: [string, 'null'] }
+        readAt: { type: [string, 'null'], format: date-time }
+        createdAt: { type: string, format: date-time }
+    NotificationPreferences:
+      type: object
+      properties: { sms: { type: boolean }, email: { type: boolean }, push: { type: boolean } }
+    CreateTicketRequest:
+      type: object
+      required: [reason, description]
+      properties:
+        orderId: { type: [string, 'null'] }
+        reason: { $ref: '#/components/schemas/TicketReason' }
+        description: { type: string, minLength: 10, maxLength: 2000 }
+    Ticket:
+      type: object
+      required: [id, reference, reason, description, status, createdAt]
+      properties:
+        id: { type: string }
+        reference: { type: string }
+        orderId: { type: [string, 'null'] }
+        orderReference: { type: [string, 'null'] }
+        reason: { $ref: '#/components/schemas/TicketReason' }
+        description: { type: string }
+        status: { $ref: '#/components/schemas/TicketStatus' }
+        customerName: { type: [string, 'null'] }
+        messages:
+          type: array
+          items:
+            type: object
+            properties:
+              {
+                id: { type: string },
+                author: { type: string, enum: [CUSTOMER, STAFF] },
+                body: { type: string },
+                createdAt: { type: string, format: date-time },
+              }
+        createdAt: { type: string, format: date-time }
+    StockItem:
+      type: object
+      required: [productId, sku, name, quantity, reserved, alertThreshold]
+      properties:
+        {
+          productId: { type: string },
+          sku: { type: string },
+          name: { type: string },
+          quantity: { type: integer },
+          reserved: { type: integer },
+          alertThreshold: { type: integer },
+        }
+    StockMovementInput:
+      type: object
+      required: [productId, type, quantity, reason]
+      properties:
+        {
+          productId: { type: string },
+          type: { type: string, enum: [IN, OUT, ADJUSTMENT] },
+          quantity: { type: integer },
+          reason: { type: string, minLength: 3 },
+        }
+    Delivery:
+      type: object
+      required: [id, orderId, orderReference, status, commune, fee]
+      properties:
+        id: { type: string }
+        orderId: { type: string }
+        orderReference: { type: string }
+        status: { $ref: '#/components/schemas/DeliveryStatus' }
+        agentName: { type: [string, 'null'] }
+        commune: { type: string }
+        fee: { type: integer }
+        scheduledAt: { type: [string, 'null'], format: date-time }
+    Dashboard:
+      type: object
+      properties:
+        ordersByStatus: { type: object, additionalProperties: { type: integer } }
+        revenueConfirmed: { type: integer }
+        outstandingBalance: { type: integer }
+        lowStockCount: { type: integer }
+        openTickets: { type: integer }
+        topProducts:
+          {
+            type: array,
+            items: { type: object, properties: { name: { type: string }, quantity: { type: integer } } },
+          }

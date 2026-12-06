@@ -1,0 +1,14 @@
+{
+  "expo": {
+    "name": "KTR AGRO",
+    "slug": "ktr-agro",
+    "scheme": "ktragro",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "ios": { "bundleIdentifier": "com.ktragro.app", "supportsTablet": true },
+    "android": { "package": "com.ktragro.app" },
+    "plugins": ["expo-router", "expo-secure-store"],
+    "experiments": {}
+  }
+}
