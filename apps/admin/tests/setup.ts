@@ -1,6 +1,7 @@
 import '@testing-library/jest-dom/vitest';
 import { cleanup } from '@testing-library/react';
 import { afterEach } from 'vitest';
+import { resetMockProductImages } from '@/api/products';
 
 /**
  * jsdom fournit son propre AbortSignal, que le `Request` natif de Node refuse : React Router (data router)
@@ -19,7 +20,13 @@ globalThis.Request = class extends NodeRequest {
   }
 };
 
+// jsdom n'implémente pas URL.createObjectURL (aperçus d'images du formulaire produit).
+let blobSeq = 0;
+URL.createObjectURL = () => `blob:test-${++blobSeq}`;
+URL.revokeObjectURL = () => {};
+
 afterEach(() => {
+  resetMockProductImages();
   cleanup();
   window.localStorage.clear();
   window.sessionStorage.clear();
