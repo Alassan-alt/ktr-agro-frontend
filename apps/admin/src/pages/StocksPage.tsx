@@ -1,12 +1,12 @@
-'use client';
-
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useApi } from '@ktr/app-core';
 import { Badge, Button, DataTable, ErrorBox, Input, PageHeader, Spinner } from '@/components/ui';
 import { SectionGuard } from '@/components/Shell';
+import { useDocumentTitle } from '@/lib/useDocumentTitle';
 
-export default function StocksAdminPage() {
+export default function StocksPage() {
+  useDocumentTitle('Stocks');
   return (
     <SectionGuard section="stocks">
       <Stocks />

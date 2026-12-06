@@ -1,13 +1,13 @@
-'use client';
-
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useApi, useAuth } from '@ktr/app-core';
 import { Badge, DataTable, ErrorBox, PageHeader, Select, Spinner, Button } from '@/components/ui';
 import { ROLES, ROLE_LABELS, type Role } from '@ktr/shared';
 import { SectionGuard } from '@/components/Shell';
+import { useDocumentTitle } from '@/lib/useDocumentTitle';
 
-export default function UsersAdminPage() {
+export default function UsersPage() {
+  useDocumentTitle('Utilisateurs');
   return (
     <SectionGuard section="users">
       <Users />

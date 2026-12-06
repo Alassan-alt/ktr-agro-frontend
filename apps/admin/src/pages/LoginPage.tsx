@@ -1,11 +1,10 @@
-'use client';
-
-import { useRouter } from 'next/navigation';
+import { useNavigate } from 'react-router';
 import { useState } from 'react';
 import { useAuth } from '@ktr/app-core';
 import { ApiError, ROLE_LABELS, STAFF_ROLES } from '@ktr/shared';
 import { Button, Card, Field, Input } from '@/components/ui';
 import { appConfig } from '@/lib/config';
+import { useDocumentTitle } from '@/lib/useDocumentTitle';
 
 const DEMO_EMAILS: Record<string, string> = {
   SUPER_ADMIN: 'admin@ktr-agro.test',
@@ -18,8 +17,9 @@ const DEMO_EMAILS: Record<string, string> = {
 };
 
 export default function LoginPage() {
+  useDocumentTitle('Connexion');
   const { login } = useAuth();
-  const router = useRouter();
+  const navigate = useNavigate();
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -30,7 +30,7 @@ export default function LoginPage() {
     setError(null);
     try {
       await login({ identifier, password });
-      router.replace('/');
+      void navigate('/', { replace: true });
     } catch (e) {
       setError(e instanceof ApiError ? e.message : 'Connexion impossible.');
     } finally {

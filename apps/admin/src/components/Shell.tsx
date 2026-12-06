@@ -1,7 +1,4 @@
-'use client';
-
-import Link from 'next/link';
-import { usePathname, useRouter } from 'next/navigation';
+import { Link, useLocation, useNavigate } from 'react-router';
 import { useEffect, type ReactNode } from 'react';
 import { useAuth } from '@ktr/app-core';
 import {
@@ -33,13 +30,13 @@ export const SECTION_HREF: Record<AdminSection, string> = {
  */
 export function Shell({ children }: { children: ReactNode }) {
   const { user, status, logout } = useAuth();
-  const router = useRouter();
-  const pathname = usePathname();
+  const navigate = useNavigate();
+  const { pathname } = useLocation();
   const isLogin = pathname === '/login';
 
   useEffect(() => {
-    if (status === 'anonymous' && !isLogin) router.replace('/login');
-  }, [status, isLogin, router]);
+    if (status === 'anonymous' && !isLogin) void navigate('/login', { replace: true });
+  }, [status, isLogin, navigate]);
 
   if (isLogin) return <>{children}</>;
   if (status !== 'authenticated' || !user)
@@ -77,7 +74,7 @@ export function Shell({ children }: { children: ReactNode }) {
             return (
               <Link
                 key={s}
-                href={href}
+                to={href}
                 aria-current={active ? 'page' : undefined}
                 className={`block rounded-md px-3 py-2 text-sm ${active ? 'bg-slate-700 font-semibold' : 'hover:bg-slate-800'}`}
               >

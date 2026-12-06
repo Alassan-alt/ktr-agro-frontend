@@ -1,8 +1,8 @@
 import type { AppConfig } from '@ktr/app-core';
 
-/** Les variables NEXT_PUBLIC_* doivent être lues littéralement pour être injectées dans le bundle. */
+/** Variables Vite : seules celles préfixées VITE_ sont injectées dans le bundle (voir .env.example). */
 export const appConfig: AppConfig = {
-  apiBaseUrl: process.env.NEXT_PUBLIC_API_URL || '/api/v1',
-  useMocks: (process.env.NEXT_PUBLIC_USE_MOCKS ?? 'true') === 'true',
+  apiBaseUrl: import.meta.env.VITE_API_BASE_URL || '/api/v1',
+  useMocks: (import.meta.env.VITE_USE_MOCKS ?? 'true') === 'true',
   mockLatencyMs: 250,
 };

@@ -1,5 +1,3 @@
-'use client';
-
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useApi } from '@ktr/app-core';
@@ -12,8 +10,10 @@ import {
 } from '@ktr/shared';
 import { DataTable, ErrorBox, PageHeader, Select, Spinner } from '@/components/ui';
 import { SectionGuard } from '@/components/Shell';
+import { useDocumentTitle } from '@/lib/useDocumentTitle';
 
-export default function DeliveriesAdminPage() {
+export default function DeliveriesPage() {
+  useDocumentTitle('Livraisons');
   return (
     <SectionGuard section="deliveries">
       <Deliveries />

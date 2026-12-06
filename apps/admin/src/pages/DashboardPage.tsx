@@ -1,12 +1,12 @@
-'use client';
-
 import { useQuery } from '@tanstack/react-query';
 import { useApi } from '@ktr/app-core';
 import { ORDER_STATUSES, ORDER_STATUS_LABELS, formatXof } from '@ktr/shared';
 import { Card, ErrorBox, PageHeader, Spinner } from '@/components/ui';
 import { SectionGuard } from '@/components/Shell';
+import { useDocumentTitle } from '@/lib/useDocumentTitle';
 
 export default function DashboardPage() {
+  useDocumentTitle('Tableau de bord');
   return (
     <SectionGuard section="dashboard">
       <Dashboard />

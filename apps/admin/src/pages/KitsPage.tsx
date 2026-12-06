@@ -1,13 +1,13 @@
-'use client';
-
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useApi } from '@ktr/app-core';
 import { formatXof } from '@ktr/shared';
 import { Badge, Button, DataTable, ErrorBox, PageHeader, Spinner } from '@/components/ui';
 import { SectionGuard } from '@/components/Shell';
+import { useDocumentTitle } from '@/lib/useDocumentTitle';
 
-export default function KitsAdminPage() {
+export default function KitsPage() {
+  useDocumentTitle('Kits');
   return (
     <SectionGuard section="kits">
       <Kits />

@@ -1,5 +1,3 @@
-'use client';
-
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useApi, useCategories } from '@ktr/app-core';
@@ -17,8 +15,10 @@ import {
   Spinner,
 } from '@/components/ui';
 import { SectionGuard } from '@/components/Shell';
+import { useDocumentTitle } from '@/lib/useDocumentTitle';
 
-export default function ProductsAdminPage() {
+export default function ProductsPage() {
+  useDocumentTitle('Produits');
   return (
     <SectionGuard section="products">
       <Products />

@@ -1,13 +1,13 @@
-'use client';
-
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useApi } from '@ktr/app-core';
 import { PAYMENT_PROVIDER_LABELS, formatDateFr, formatXof } from '@ktr/shared';
 import { DataTable, ErrorBox, PageHeader, PaymentBadge, Spinner } from '@/components/ui';
 import { SectionGuard } from '@/components/Shell';
+import { useDocumentTitle } from '@/lib/useDocumentTitle';
 
-export default function PaymentsAdminPage() {
+export default function PaymentsPage() {
+  useDocumentTitle('Paiements');
   return (
     <SectionGuard section="payments">
       <Payments />

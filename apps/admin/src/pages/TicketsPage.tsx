@@ -1,5 +1,3 @@
-'use client';
-
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useApi } from '@ktr/app-core';
@@ -12,8 +10,10 @@ import {
 } from '@ktr/shared';
 import { Button, Card, ErrorBox, Input, PageHeader, Select, Spinner } from '@/components/ui';
 import { SectionGuard } from '@/components/Shell';
+import { useDocumentTitle } from '@/lib/useDocumentTitle';
 
-export default function TicketsAdminPage() {
+export default function TicketsPage() {
+  useDocumentTitle('Réclamations');
   return (
     <SectionGuard section="tickets">
       <Tickets />
