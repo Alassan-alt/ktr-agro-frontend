@@ -12,6 +12,61 @@
   --color-sand-100: #f2eee1;
   --font-sans:
     ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+
+  /*
+   * Jetons du design system KTR AGRO (maquette Stitch « ktr_agro_design_system.md »).
+   * Ajoutés uniquement pour l'écran Produits ; les autres pages du back-office gardent leur style actuel.
+   * Noms identiques à ceux de la maquette (sans le préfixe « light- »).
+   */
+  --color-primary: #003629;
+  --color-on-primary: #ffffff;
+  --color-primary-container: #1b4d3e;
+  --color-on-primary-container: #8abda9;
+  --color-secondary: #2b6a47;
+  --color-accent: #d49b27;
+  --color-surface: #fbf9f6;
+  --color-surface-container-lowest: #ffffff;
+  --color-surface-container-low: #f5f3f0;
+  --color-surface-container: #efeeeb;
+  --color-surface-container-high: #eae8e5;
+  --color-on-surface: #1b1c1a;
+  --color-on-surface-variant: #404945;
+  --color-outline: #707974;
+  --color-outline-variant: #c0c9c3;
+  --color-error: #ba1a1a;
+  --color-error-container: #ffdad6;
+  --color-on-error-container: #93000a;
+  --color-success: #1f6e43;
+  --color-success-container: #d3f4df;
+  --color-on-success-container: #0b4626;
+  --color-warning-container: #ffead1;
+  --color-on-warning-container: #663300;
+  --color-neutral-status-container: #eae8e5;
+  --color-on-neutral-status-container: #30312f;
+
+  --font-headline: 'Wix Madefor Display', ui-sans-serif, system-ui, sans-serif;
+  --font-body: 'Instrument Sans', ui-sans-serif, system-ui, sans-serif;
+  --font-ref: 'Red Hat Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --text-title-lg: 18px;
+  --text-title-lg--line-height: 24px;
+  --text-title-lg--font-weight: 600;
+  --text-headline-md: 22px;
+  --text-headline-md--line-height: 28px;
+  --text-headline-md--letter-spacing: -0.15px;
+  --text-headline-md--font-weight: 600;
+  --text-body-md: 14px;
+  --text-body-md--line-height: 21px;
+  --text-label-lg: 14px;
+  --text-label-lg--line-height: 20px;
+  --text-label-lg--font-weight: 600;
+  --text-label-md: 12px;
+  --text-label-md--line-height: 16px;
+  --text-label-md--letter-spacing: 0.2px;
+  --text-label-md--font-weight: 600;
+  --text-mono-sm: 12px;
+  --text-mono-sm--line-height: 16px;
+  --text-mono-sm--font-weight: 500;
 }
 
 html {
