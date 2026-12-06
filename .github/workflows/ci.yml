@@ -9,7 +9,7 @@ jobs:
   front:
     runs-on: ubuntu-latest
     env:
-      NEXT_PUBLIC_USE_MOCKS: 'true'
+      VITE_USE_MOCKS: 'true'
       EXPO_PUBLIC_USE_MOCKS: 'true'
     steps:
       - uses: actions/checkout@v4

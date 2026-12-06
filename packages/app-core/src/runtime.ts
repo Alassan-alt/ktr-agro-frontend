@@ -22,7 +22,7 @@ export interface AppRuntime {
   hooks: { onAuthLost: () => void; setAuthLostHandler: (fn: () => void) => void };
 }
 
-/** Lit un booléen d'environnement (« true »/« 1 »). Les apps passent leur propre variable (NEXT_PUBLIC_… / EXPO_PUBLIC_…). */
+/** Lit un booléen d'environnement (« true »/« 1 »). Les apps passent leur propre variable (VITE_… / EXPO_PUBLIC_…). */
 export function envFlag(value: string | undefined, fallback = false): boolean {
   if (value === undefined || value === '') return fallback;
   return ['1', 'true', 'yes', 'on'].includes(value.toLowerCase());

@@ -1,4 +1,4 @@
-# KTR AGRO — front (monorepo) v0.1
+# KTR AGRO — front (monorepo) v0.2 (React + Vite)
 
 Boutique en ligne de produits agricoles et de kits (riz, huile, …) pour la Côte d'Ivoire : interface en
 français, prix en **FCFA (XOF)**, paiement **Mobile Money**. Ce dépôt contient **uniquement le front** ;
@@ -11,8 +11,8 @@ tout fonctionne avec un **faux backend en mémoire** (mocks).
 
 ```
 apps/
-  web/      Boutique (Next.js, App Router, Tailwind)            → http://localhost:3000
-  admin/    Back-office (Next.js) : rôles, listes de gestion     → http://localhost:3001
+  web/      Boutique (React 19 + Vite + React Router, Tailwind)  → http://localhost:3000
+  admin/    Back-office (React 19 + Vite + React Router) : rôles, listes de gestion → http://localhost:3001
   mobile/   Application Expo (expo-router, 5 onglets)
 packages/
   shared/   Types + schémas Zod, client API (/api/v1), règles pures (kit, panier, prix),
@@ -36,7 +36,7 @@ Les paquets `@ktr/*` sont consommés **en TypeScript source** (pas d'étape de b
 
 ```bash
 npm install
-npm run dev:web      # boutique       → http://localhost:3000
+npm run dev:web      # boutique       → http://localhost:3000 (Vite, rechargement à chaud)
 npm run dev:admin    # back-office    → http://localhost:3001
 npm run dev:mobile   # Expo (QR code)
 ```
@@ -54,29 +54,47 @@ sinon confirmé au 3ᵉ sondage. Code SMS démo : `123456`.
 
 ## Commandes
 
-| Commande                          | Rôle                                                                                                                                            |
-| --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `npm run check`                   | tout enchaîner : lint, typecheck, tests, builds web/admin, export mobile                                                                        |
-| `npm run lint` / `npm run format` | ESLint / Prettier                                                                                                                               |
-| `npm run typecheck`               | `tsc --noEmit` dans chaque workspace                                                                                                            |
-| `npm test`                        | tests Vitest (règles kit, fusion de panier, client API, mocks, contrat OpenAPI)                                                                 |
-| `npm run build`                   | `next build` web + admin                                                                                                                        |
-| `npm run build:mobile`            | `expo export` Android + iOS                                                                                                                     |
-| `npm run mock:server`             | faux backend HTTP sur `http://localhost:4010/api/v1`                                                                                            |
-| `npm run api:types`               | régénère `packages/shared/src/api/generated/schema.d.ts` depuis `docs/openapi-draft.yaml` (ou `OPENAPI_URL=http://localhost:8000/openapi.json`) |
+| Commande                                | Rôle                                                                                                                                            |
+| --------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `npm run check`                         | tout enchaîner : lint, typecheck, tests, builds web/admin, export mobile                                                                        |
+| `npm run lint` / `npm run format`       | ESLint / Prettier                                                                                                                               |
+| `npm run typecheck`                     | `tsc --noEmit` dans chaque workspace                                                                                                            |
+| `npm test`                              | tests Vitest (règles kit, fusion de panier, client API, mocks, contrat OpenAPI, routes web/admin avec Testing Library)                          |
+| `npm run build`                         | `vite build` web + admin (sortie dans `apps/<app>/dist`)                                                                                        |
+| `npm run preview:web` / `preview:admin` | sert le build de production en local (3000 / 3001) pour vérifier le fallback SPA ; lancer `npm run build` avant                                 |
+| `npm run build:mobile`                  | `expo export` Android + iOS                                                                                                                     |
+| `npm run mock:server`                   | faux backend HTTP sur `http://localhost:4010/api/v1`                                                                                            |
+| `npm run api:types`                     | régénère `packages/shared/src/api/generated/schema.d.ts` depuis `docs/openapi-draft.yaml` (ou `OPENAPI_URL=http://localhost:8000/openapi.json`) |
 
 ## Mocks ou vraie API
 
 Variables (voir `.env.example`, à copier en `apps/<app>/.env.local` ; `apps/mobile/.env` pour Expo) :
 
-| Variable                                          | Rôle                                                         |
-| ------------------------------------------------- | ------------------------------------------------------------ |
-| `NEXT_PUBLIC_USE_MOCKS` / `EXPO_PUBLIC_USE_MOCKS` | `true` (défaut) = faux backend ; `false` = API réelle        |
-| `NEXT_PUBLIC_API_URL` / `EXPO_PUBLIC_API_URL`     | base de l'API (`/api/v1` côté web, URL complète côté mobile) |
-| `BACKEND_URL`                                     | cible du proxy Next vers FastAPI (`http://localhost:8000`)   |
+| Variable                                    | Rôle                                                                                                      |
+| ------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `VITE_USE_MOCKS` / `EXPO_PUBLIC_USE_MOCKS`  | `true` (défaut) = faux backend ; `false` = API réelle                                                     |
+| `VITE_API_BASE_URL` / `EXPO_PUBLIC_API_URL` | base de l'API (`/api/v1` côté web/admin, URL complète côté mobile)                                        |
+| `BACKEND_URL`                               | cible du proxy Vite (dev et preview) vers FastAPI (`http://localhost:8000`), jamais exposée au navigateur |
+
+Les variables `VITE_*` sont figées au moment du `vite build` (elles ne se changent pas après coup sur le serveur).
 
 Passage au réel : `*_USE_MOCKS=false`, lancer FastAPI, puis `npm run api:types` et `npm run typecheck`.
 Le test `packages/mocks/tests/contract.test.ts` vérifie que les routes du mock et le brouillon OpenAPI restent alignés.
+
+## Déploiement du site et du back-office (SPA)
+
+`web` et `admin` sont des **applications monopages** : `npm run build` produit `apps/<app>/dist` (fichiers statiques).
+Le serveur doit renvoyer `index.html` pour toute URL inconnue (`/catalogue`, `/compte/commandes`…), sinon un
+rafraîchissement ou un lien direct donne une 404. C'est déjà prévu :
+
+- **Vercel** : `apps/<app>/vercel.json` (réécriture `/(.*)` → `/index.html`) ; choisir `apps/web` ou `apps/admin` comme dossier racine.
+- **Netlify / Cloudflare Pages** : `apps/<app>/public/_redirects` (`/*  /index.html  200`), copié dans `dist`.
+- **Nginx** : `location / { try_files $uri /index.html; }`.
+- **API** : en production, le navigateur appelle `VITE_API_BASE_URL` ; prévoir un reverse proxy `/api/v1` → FastAPI
+  (même origine) ou configurer le CORS côté FastAPI avec une URL absolue.
+
+Limite à connaître : sans rendu serveur, le référencement Google de la boutique (SEO) est un peu moins bon qu'avec Next.js.
+Les titres d'onglet sont gérés par page (hook `useDocumentTitle`).
 
 ## Règles importantes côté front
 
@@ -98,12 +116,12 @@ matrice des rôles. Ensuite : comparer `docs/openapi-draft.yaml` avec le `/opena
 - Back-office : listes et actions minimales (pas d'éditeur de composition de kit, d'historique de stock, d'attribution de livreur, de rapprochement de paiements, d'audit).
 - Pièces jointes des réclamations, notifications push, formulaire de contact : non reliés.
 - Mobile : composants React Native simples, sans icônes ni assets.
-- Aucun test de bout en bout navigateur ; couverture = tests unitaires + builds.
+- Aucun test de bout en bout navigateur ; couverture = tests unitaires, tests de fumée des routes (Testing Library) + builds.
 
 ## Prochaines étapes
 
 1. Valider les points ouverts et figer le contrat OpenAPI avec le backend.
 2. Brancher la vraie API, régénérer les types, retirer les écarts.
 3. Intégrer le prestataire Mobile Money (écran d'attente/résultat prêt côté front).
-4. Identité visuelle, images, textes légaux, SEO.
+4. Identité visuelle, images, textes légaux, SEO (balises par page, prérendu éventuel).
 5. Compléter le back-office, puis tests E2E (Playwright) et déploiement.
